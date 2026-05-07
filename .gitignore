@@ -1,0 +1,11 @@
+config/config.json
+config/texts/
+video/
+subs/
+output/
+descriptions/
+yt_video_ids.json
+__pycache__/
+*.pyc
+.DS_Store
+/tmp/
