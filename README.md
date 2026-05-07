@@ -60,7 +60,7 @@ brew install ffmpeg  # macOS
 ## Setup
 
 ```bash
-git clone https://github.com/yourusername/chinese-lecture-pipeline
+git clone https://github.com/flychicken067/ivan-lecture-pipeline
 cd chinese-lecture-pipeline
 
 cp config/config_template.json config/config.json
