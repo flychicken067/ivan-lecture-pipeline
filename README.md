@@ -1,43 +1,89 @@
 # Chinese Lecture Pipeline
 
-A fully automated pipeline to download Chinese academic lecture videos, generate and RAG-correct subtitles using Claude AI, burn subtitles into video, and upload to Bilibili and YouTube.
+A production pipeline for Chinese lecture series:
 
-Originally built for 吴展良教授《六祖坛经》 (19 lectures from NTU on the Platform Sutra). Generalized for any Chinese lecture series with a reference text corpus.
+`download -> transcribe -> deterministic subtitle correction -> Claude RAG correction -> burn subtitles -> upload`
 
-## What it does
+Originally built around 吴展良教授《六祖坛经》, then generalized for long-form Chinese lectures that need better subtitle quality and repeatable platform publishing.
 
+## What this repo is good at
+
+This repo is strong at four things:
+
+- acquiring source videos from public platforms
+- generating and correcting Chinese subtitles
+- exporting burned-subtitle lecture videos
+- distributing those videos to Bilibili and YouTube
+
+It is especially useful when lecture content contains:
+
+- classical Chinese
+- Buddhist terminology
+- proper nouns that generic ASR often gets wrong
+- long multi-episode series that need consistent naming and correction rules
+
+## What this repo does not automatically do
+
+This is not a full course-packaging system by default.
+
+Do not assume this repo already includes:
+
+- chapter-card insertion
+- quote-card insertion
+- social promo image generation
+- same-frame before/after visuals
+- full episode compositing into a polished “course package”
+- advanced long-listening audio mastering
+
+Those can be added as a second packaging layer, but they are not the core scope of the current repo.
+
+## Pipeline overview
+
+```text
+Bilibili / YouTube source
+        ↓
+01_download.sh
+        ↓
+02_transcribe.sh
+        ↓
+03_correct_subs.py
+        ↓
+04_rag_correct.py
+        ↓
+05_burn_subs.sh
+        ↓
+06_upload_bilibili.py
+        ↓
+07_upload_youtube.py
+        ↓
+08_youtube_playlist.py
 ```
-Bilibili/YouTube
-      ↓ yt-dlp
-  Video files
-      ↓ Whisper (mlx_whisper / openai-whisper)
-  Raw subtitles (.srt)
-      ↓ Word replacement + OpenCC (traditional→simplified)
-  Corrected subtitles
-      ↓ Claude API + RAG (reference text retrieval)
-  RAG-corrected subtitles
-      ↓ ffmpeg
-  Burned video (.mp4)
-      ↓
-  Bilibili upload (chunked API)
-  YouTube upload (Playwright, bypasses Data API quota)
-  YouTube playlist (internal web API, no quota)
-```
 
-## Key innovations
+## Core design
 
-### 1. Three-layer subtitle correction
-ASR errors in academic Chinese (especially Classical Chinese, Buddhist terms, proper names) are corrected in three stages:
-- **Layer 1**: Deterministic word replacement + Traditional→Simplified conversion (`03_correct_subs.py`)
-- **Layer 2**: RAG + Claude API semantic correction using your reference text as context (`04_rag_correct.py`)
+### 1. Subtitle quality is the real product layer
 
-Cost: ~$0.25–$0.50 per hour of lecture (Claude Sonnet).
+The repo treats subtitles as more than raw ASR output.
 
-### 2. YouTube upload without Data API quota
-YouTube Data API v3 allows only 6 uploads per day (10,000 unit quota). This pipeline uses Playwright to drive a real Chrome browser — no quota needed.
+It uses a layered approach:
 
-### 3. YouTube playlist via internal API
-`youtubeinternal.com/youtubei/v1/browse/edit_playlist` with `SAPISIDHASH` authentication (computed from Chrome's live session cookies). Called from an in-browser `fetch()` so the auth is always fresh.
+1. `Whisper transcription`
+2. `Deterministic cleanup`
+3. `Claude RAG correction with reference texts`
+
+This is what makes the pipeline useful for academic or religious lectures where terminology matters.
+
+### 2. YouTube upload is browser-first
+
+This repo does not optimize around the YouTube Data API.
+
+Instead, it uses Playwright with a real logged-in browser session so uploads are not blocked by daily API quota limits. That makes it practical for long series.
+
+### 3. Playlist management uses the live browser session
+
+Playlist edits work best when called from inside the browser context, using the same session YouTube already trusts.
+
+That is more reliable than replaying exported cookies in a separate Python request flow.
 
 ## Requirements
 
@@ -45,126 +91,131 @@ YouTube Data API v3 allows only 6 uploads per day (10,000 unit quota). This pipe
 # Core
 pip install yt-dlp browser-cookie3 opencc-python-reimplemented requests anthropic
 
-# Playwright
+# Browser automation
 pip install playwright
 playwright install chromium
 
-# Whisper (choose one):
-pip install mlx-whisper     # Apple Silicon (fast)
-pip install openai-whisper  # CPU (slower)
+# Whisper (choose one)
+pip install mlx-whisper
+# or
+pip install openai-whisper
 
 # ffmpeg
-brew install ffmpeg  # macOS
+brew install ffmpeg
 ```
 
 ## Setup
 
 ```bash
-git clone https://github.com/flychicken067/ivan-lecture-pipeline
-cd chinese-lecture-pipeline
+git clone https://github.com/flychicken067/ivan-lecture-pipeline.git
+cd ivan-lecture-pipeline
 
 cp config/config_template.json config/config.json
-# Edit config/config.json with your series info, API keys, episode list
+# edit config/config.json
 
-# Add reference texts for RAG
 mkdir -p config/texts
-cp /path/to/your_reference_text.txt config/texts/
+# put your reference texts here
 
-# Set Anthropic API key
 export ANTHROPIC_API_KEY=sk-ant-...
 ```
 
-## Usage
+## Script order
 
-Run steps individually or chain them:
+Use these scripts as the default execution path:
+
+1. `scripts/01_download.sh`
+2. `scripts/02_transcribe.sh`
+3. `scripts/03_correct_subs.py`
+4. `scripts/04_rag_correct.py`
+5. `scripts/05_burn_subs.sh`
+6. `scripts/06_upload_bilibili.py`
+7. `scripts/07_upload_youtube.py`
+8. `scripts/08_youtube_playlist.py`
+
+If you already have local source videos, skip download.
+If you already have acceptable subtitles, skip directly to the correction stages you still need.
+
+## Typical usage
 
 ```bash
-# Step 1: Download from Bilibili
+# 1. Download
 ./scripts/01_download.sh "https://www.bilibili.com/video/BVxxxxxxxxxx"
 
-# Step 2: Transcribe (Whisper)
+# 2. Transcribe
 ./scripts/02_transcribe.sh
 
-# Step 3: Word correction + Traditional→Simplified
+# 3. Deterministic correction
 python3 scripts/03_correct_subs.py
 
-# Step 4: RAG + Claude semantic correction
+# 4. Claude RAG correction
 python3 scripts/04_rag_correct.py
 
-# Step 5: Burn subtitles into video
+# 5. Burn subtitles
 ./scripts/05_burn_subs.sh
 
-# Step 6: Upload to Bilibili
+# 6. Upload to Bilibili
 python3 scripts/06_upload_bilibili.py
 
-# Step 7: Upload to YouTube
+# 7. Upload to YouTube
 python3 scripts/07_upload_youtube.py
 
-# Step 8: Add to YouTube playlist
+# 8. Add to playlist
 python3 scripts/08_youtube_playlist.py
 ```
 
-Single episode only:
+Single-episode runs:
+
 ```bash
 python3 scripts/03_correct_subs.py --ep 01
 python3 scripts/04_rag_correct.py --ep 01
 ```
 
-## config.json
+## Config notes
 
-Key fields:
+Important fields in `config/config.json`:
 
-| Field | Description |
+| Field | Purpose |
 |---|---|
-| `subtitles.replacements` | Domain-specific word corrections (e.g. `"谈经": "坛经"`) |
-| `subtitles.rag_reference_texts` | Paths to reference text files for RAG |
-| `subtitles.rag_system_prompt` | Claude prompt template (use `{rag_context}`) |
-| `subtitles.rag_model` | Claude model (default: `claude-sonnet-4-5`) |
-| `upload.bilibili.tid` | Bilibili category ID (182 = 人文历史) |
-| `upload.youtube.channel_id` | Your YouTube channel ID (UCxxxxxx) |
-| `upload.youtube.playlist_id` | Target playlist ID (PLxxxxxx) |
-| `episodes[].subtitle` | Per-episode subtitle for video titles |
+| `subtitles.replacements` | stable domain-specific replacements |
+| `subtitles.rag_reference_texts` | reference texts for retrieval |
+| `subtitles.rag_system_prompt` | Claude correction prompt template |
+| `subtitles.rag_model` | Claude model name |
+| `upload.bilibili.tid` | Bilibili category ID |
+| `upload.youtube.channel_id` | target YouTube channel |
+| `upload.youtube.playlist_id` | target playlist |
+| `episodes[].subtitle` | per-episode title suffix |
 
-## Directory structure
+## Directory layout
 
-```
-project/
-├── video/          ← Downloaded source videos
-├── subs/           ← Subtitle files (*.srt, *.corrected.srt, *.rag.srt)
-├── output/         ← Burned videos (*.burned.mp4)
-├── descriptions/   ← Upload results (bvid.txt, etc.)
-├── config/
-│   ├── config.json         ← Your config (gitignored)
-│   ├── config_template.json
-│   └── texts/              ← Reference texts for RAG
-└── yt_video_ids.json       ← YouTube video IDs (auto-generated)
+```text
+video/
+subs/
+output/
+descriptions/
+config/
+yt_video_ids.json
 ```
 
-## YouTube quota workaround (deep dive)
+## Known operational constraints
 
-YouTube Data API v3 costs 1,600 quota units per upload. At 10,000 units/day limit, that's 6 uploads/day. For 19 episodes, you'd need 4 days.
+### YouTube Studio automation can drift
 
-**This pipeline's solution**: Playwright controls a real Chrome window. YouTube Studio's upload page accepts file input injection and form filling via JavaScript. The browser's existing Google session handles authentication — no API key, no quota.
+Selectors and workflow details in Studio can change.
+When upload automation fails, inspect the real page state before assuming the browser session is still valid.
 
-For playlist management, the YouTube web client uses `POST /youtubei/v1/browse/edit_playlist` internally. Authentication is a `SAPISIDHASH` computed as:
-```
-SAPISIDHASH {timestamp}_{sha1("{timestamp} {SAPISID} https://www.youtube.com")}
-```
-Calling this endpoint from within the browser (via `page.evaluate()`) ensures the session is always fresh.
+### `STATUS_FAILED` in playlist flow has two common causes
 
-## Cost estimate
+- the video is still transcoding
+- the request is not really using the live logged-in browser session
 
-For a 19-episode series (~70 min each):
-- Whisper transcription: free (local)
-- Claude API (RAG correction, sonnet-4-5): ~$3–5 total
-- Everything else: free
+### Burned subtitles are not the same as full course packaging
 
-## Notes
+If you want a polished course product rather than a corrected lecture release, treat that as an additional packaging stage.
 
-- Chrome must be open and logged into Bilibili/YouTube for cookie-based auth
-- YouTube upload uses headless=False (visible window) so YouTube doesn't detect automation
-- Bilibili upload uses the chunked upload API (same as the web client)
-- The `STATUS_FAILED` response from the YouTube playlist API means the video is still transcoding — the pipeline polls until it succeeds
+## Cost profile
+
+For a long lecture series, the main paid step is Claude RAG correction.
+In practice, that is usually still inexpensive relative to the amount of manual subtitle cleanup it replaces.
 
 ## License
 
